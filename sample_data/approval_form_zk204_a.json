@@ -1,0 +1,26 @@
+{
+  "form_id": "APF-ZK204-2026-011",
+  "borehole_id": "ZK-204",
+  "submitted_by": "geologist_chen",
+  "note": "ZK-204 浅部编录来件（首批核准，0-215m 原盒齐备）",
+  "records": [
+    {
+      "sample_id": "CORE-ZK204-A01",
+      "top_m": 0.0,
+      "bottom_m": 120.0,
+      "box_id": "ZK204-BX-001",
+      "box_top_m": 0.0,
+      "box_bottom_m": 120.0,
+      "lithology": "灰绿色安山质凝灰岩"
+    },
+    {
+      "sample_id": "CORE-ZK204-A02",
+      "top_m": 120.0,
+      "bottom_m": 215.0,
+      "box_id": "ZK204-BX-002",
+      "box_top_m": 120.0,
+      "box_bottom_m": 215.0,
+      "lithology": "硅化蚀变花岗闪长岩"
+    }
+  ]
+}

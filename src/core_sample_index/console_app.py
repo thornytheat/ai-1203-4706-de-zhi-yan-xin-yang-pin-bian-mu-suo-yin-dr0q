@@ -13,6 +13,7 @@ from core_sample_index.catalog_orchestrator import CoreCatalogOrchestrator
 from core_sample_index.depth_interval_search import DepthIntervalQuery
 from core_sample_index.errata_revert_ctl import ErrataRevertCommand
 from core_sample_index.http_service import run_http_server
+from core_sample_index.submission_approval import parse_approval_form
 
 
 def _build_orchestrator(args: argparse.Namespace) -> CoreCatalogOrchestrator:
@@ -58,6 +59,15 @@ def build_parser() -> argparse.ArgumentParser:
     search_cmd.add_argument("--mineral", action="append", default=[], help="必含矿物过滤（可多次传入）")
     search_cmd.add_argument("--top-k", type=int, default=6, help="返回候选上限")
     search_cmd.add_argument("--epoch", type=int, default=None, help="指定查询世代号（默认最新生效世代）")
+    search_cmd.add_argument("--include-samplable", action="store_true", help="附带该孔深窗的可取样范围报告")
+
+    approve_cmd = sub.add_parser("approve", help="提交来件核准单，按原盒粒度裁决放行/扣留（幂等）")
+    approve_cmd.add_argument("--form", required=True, help="来件核准单 JSON 路径")
+
+    samplable_cmd = sub.add_parser("samplable", help="查询钻孔孔深窗内可取样与扣留范围")
+    samplable_cmd.add_argument("--borehole", required=True, help="钻孔编号（如 ZK-204）")
+    samplable_cmd.add_argument("--top", type=float, required=True, help="半开区间顶深 top_m（含）")
+    samplable_cmd.add_argument("--bottom", type=float, required=True, help="半开区间底深 bottom_m（不含）")
 
     revert_cmd = sub.add_parser("revert", help="按勘误通知单执行撤回与世代原子回滚")
     revert_cmd.add_argument("--notice", required=True, help="勘误撤回通知 JSON 路径")
@@ -113,6 +123,26 @@ def _run_demo(orchestrator: CoreCatalogOrchestrator, data_dir: Path) -> dict[str
         )
     )
 
+    approval_demo = None
+    form_a_path = data_dir / "approval_form_zk204_a.json"
+    form_b_path = data_dir / "approval_form_zk204_b.json"
+    if form_a_path.is_file() and form_b_path.is_file():
+        form_a = parse_approval_form(json.loads(form_a_path.read_text(encoding="utf-8")))
+        form_b = parse_approval_form(json.loads(form_b_path.read_text(encoding="utf-8")))
+        decision_a = orchestrator.submit_approval_form(form_a)
+        decision_b = orchestrator.submit_approval_form(form_b)
+        # 同一核准单超时重试：幂等回放首次裁决，不新增核准记录
+        decision_b_retry = orchestrator.submit_approval_form(form_b)
+        samplable = orchestrator.samplable_report("ZK-204", 0.0, 600.0)
+        approval_demo = {
+            "form_a_status": decision_a["decision"]["status"],
+            "form_b_status": decision_b["decision"]["status"],
+            "form_b_release_ranges": decision_b["decision"]["release_ranges"],
+            "form_b_retry_idempotent": decision_b_retry["decision"]["idempotent_replay"],
+            "samplable_ranges": samplable["samplable_ranges"],
+            "withheld_ranges": samplable["withheld_ranges"],
+        }
+
     return {
         "baseline_epoch": baseline["epoch"],
         "delta_epoch": delta["epoch"],
@@ -127,6 +157,7 @@ def _run_demo(orchestrator: CoreCatalogOrchestrator, data_dir: Path) -> dict[str
         "search_before_revert_ids": [item["sample_id"] for item in before_revert["reranked"]["items"]],
         "revert_receipt": revert_res["receipt"]["log"],
         "search_after_revert_ids": [item["sample_id"] for item in after_revert["reranked"]["items"]],
+        "approval_demo": approval_demo,
         "lineage_ledger": orchestrator.lineage.build_lineage_ledger().as_dict(),
     }
 
@@ -164,7 +195,23 @@ def run_entrypoint(argv: Sequence[str] | None = None) -> int:
             required_minerals=tuple(args.mineral or ()),
             top_k=args.top_k,
         )
-        output = orchestrator.search_single(query, epoch_id=args.epoch)
+        output = orchestrator.search_single(
+            query,
+            epoch_id=args.epoch,
+            include_samplable=bool(args.include_samplable),
+        )
+        _emit_json(output)
+        return 0
+
+    if args.command == "approve":
+        form_path = Path(args.form)
+        form = parse_approval_form(json.loads(form_path.read_text(encoding="utf-8")))
+        output = orchestrator.submit_approval_form(form)
+        _emit_json(output)
+        return 0
+
+    if args.command == "samplable":
+        output = orchestrator.samplable_report(args.borehole, args.top, args.bottom)
         _emit_json(output)
         return 0
 

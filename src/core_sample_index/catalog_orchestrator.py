@@ -24,6 +24,10 @@ from core_sample_index.mineral_rerank_eval import (
     MineralRerankEvaluator,
     evaluate_ranking_batch,
 )
+from core_sample_index.submission_approval import (
+    ApprovalForm,
+    SubmissionApprovalService,
+)
 
 
 def load_json_config(path: str | Path, fallback: dict[str, Any]) -> dict[str, Any]:
@@ -103,6 +107,7 @@ class CoreCatalogOrchestrator:
         self.searcher = DepthIntervalSearcher()
         self.reranker = MineralRerankEvaluator(self.rerank_profile)
         self.lineage = ArchiveLineageService(self.store, archive_dir)
+        self.approvals = SubmissionApprovalService(self.store)
 
     def update_rerank_profile(self, overrides: Mapping[str, Any]) -> dict[str, Any]:
         """热更新重排/切词配置参数并刷新重排器实例，下一次检索自动触发缓存失效重建。"""
@@ -169,12 +174,40 @@ class CoreCatalogOrchestrator:
         note = summary_note or f"tsv:{Path(tsv_path).name}"
         return self.ingest_records(rows, expected_versions=expected_versions, summary_note=note)
 
+    def submit_approval_form(self, form: ApprovalForm) -> dict[str, Any]:
+        """提交来件核准单：首次提交执行盒粒度裁决并记谱系，超时重试幂等回放首次裁决。"""
+        decision = self.approvals.submit_form(form)
+        event_entry = None
+        if not decision.idempotent_replay:
+            live_epoch = self.postings.get_live_epoch()
+            event_entry = self.lineage.record_approval_event(
+                decision=decision,
+                epoch_id=live_epoch.epoch_id if live_epoch is not None else 0,
+                revert_seq=self.revert_ctl.current_revert_seq(),
+                config_digest=digest_rerank_profile(self.rerank_profile),
+            )
+        return {
+            "decision": decision.as_dict(),
+            "lineage_event_id": event_entry.event_id if event_entry is not None else None,
+            "snapshot_file": event_entry.snapshot_file if event_entry is not None else None,
+        }
+
+    def fetch_approval_decision(self, form_id: str) -> dict[str, Any] | None:
+        """按核准单号查询已持久化的首次裁决，不存在时返回 None。"""
+        decision = self.approvals.fetch_decision(form_id)
+        return decision.as_dict() if decision is not None else None
+
+    def samplable_report(self, borehole_id: str, top_m: float, bottom_m: float) -> dict[str, Any]:
+        """输出钻孔孔深窗内可取样范围（仅含已核准放行且实物可定位孔段）与扣留范围。"""
+        return self.approvals.query_samplable(borehole_id, top_m, bottom_m).as_dict()
+
     def search_single(
         self,
         query: DepthIntervalQuery,
         epoch_id: int | None = None,
         profile_override: Mapping[str, Any] | None = None,
         record_lineage: bool = True,
+        include_samplable: bool = False,
     ) -> dict[str, Any]:
         """在指定或当前生效世代上执行单条孔深区间检索与数值稳定重排，并记录谱系事件。"""
         effective_profile = dict(self.rerank_profile)
@@ -198,13 +231,25 @@ class CoreCatalogOrchestrator:
                 query_summary=summary,
             )
 
-        return {
+        result: dict[str, Any] = {
             "index_summary": materialized.as_summary(),
             "search": raw_result.as_dict(),
             "reranked": reranked.as_dict(),
             "lineage_event_id": event_entry.event_id if event_entry is not None else None,
             "snapshot_file": event_entry.snapshot_file if event_entry is not None else None,
         }
+        if (
+            include_samplable
+            and query.borehole_id
+            and query.top_m is not None
+            and query.bottom_m is not None
+        ):
+            result["samplable"] = self.samplable_report(
+                query.borehole_id,
+                query.top_m,
+                query.bottom_m,
+            )
+        return result
 
     def search_batch(
         self,

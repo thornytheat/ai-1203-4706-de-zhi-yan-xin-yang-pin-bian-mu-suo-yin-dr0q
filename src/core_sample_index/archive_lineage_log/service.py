@@ -20,6 +20,7 @@ from core_sample_index.core_repository import (
 )
 from core_sample_index.errata_revert_ctl import ErrataRevertReceipt
 from core_sample_index.mineral_rerank_eval import RerankedCoreBatch, RerankedCoreResult
+from core_sample_index.submission_approval import AdjudicationDecision
 
 
 def compute_payload_sha256(payload: dict[str, Any]) -> str:
@@ -190,6 +191,28 @@ class ArchiveLineageService:
             query_summary=summary_note or f"publish_epoch:{epoch_id}",
             hit_count=live_sample_count,
             payload=details,
+        )
+
+    def record_approval_event(
+        self,
+        decision: AdjudicationDecision,
+        epoch_id: int,
+        revert_seq: int,
+        config_digest: str,
+    ) -> LineageEventEntry:
+        """记录来件核准首次裁决的谱系事件与原子快照，固化盒粒度放行范围与扣留明细。"""
+        summary = (
+            f"form:{decision.form_id} bh={decision.borehole_id} status={decision.status} "
+            f"released={len(decision.released_sample_ids)} held={len(decision.held_records)}"
+        )
+        return self._persist_event(
+            event_kind="APPROVAL",
+            epoch_id=int(epoch_id),
+            revert_seq=int(revert_seq),
+            config_digest=str(config_digest),
+            query_summary=summary,
+            hit_count=len(decision.released_sample_ids),
+            payload=decision.as_dict(),
         )
 
     def _row_to_entry(self, row: dict[str, Any]) -> LineageEventEntry:

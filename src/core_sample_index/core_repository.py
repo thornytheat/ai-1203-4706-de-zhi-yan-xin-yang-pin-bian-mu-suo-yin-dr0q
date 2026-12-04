@@ -69,6 +69,39 @@ CREATE TABLE IF NOT EXISTS lineage_events (
     payload_json TEXT NOT NULL,
     recorded_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS approval_adjudications (
+    form_id TEXT PRIMARY KEY,
+    borehole_id TEXT NOT NULL,
+    submitted_by TEXT NOT NULL,
+    note TEXT NOT NULL,
+    status TEXT NOT NULL,
+    released_count INTEGER NOT NULL,
+    held_count INTEGER NOT NULL,
+    payload_sha256 TEXT NOT NULL,
+    decision_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS approval_records (
+    form_id TEXT NOT NULL,
+    sample_id TEXT NOT NULL,
+    borehole_id TEXT NOT NULL,
+    top_m REAL NOT NULL,
+    bottom_m REAL NOT NULL,
+    box_id TEXT NOT NULL,
+    box_top_m REAL,
+    box_bottom_m REAL,
+    lithology TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    hold_reason TEXT NOT NULL,
+    conflict_with_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (form_id, sample_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_approval_records_borehole_depth
+ON approval_records(borehole_id, decision, top_m, bottom_m);
 """
 
 

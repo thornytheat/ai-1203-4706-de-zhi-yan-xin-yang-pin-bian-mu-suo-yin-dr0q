@@ -13,6 +13,7 @@
 - **半开孔深区间检索与批不变打分**：严格遵循 `[top_m, bottom_m)` 左闭右开语义，相邻区间不重不漏；批查询通过显式有效掩码隔离 Padding 位，保持单条与混长拼批输出完全一致。
 - **数值稳定岩性重排与空正样本安全评估**：采用极值平移 LogSumExp/Softmax 避免极端 Logits 溢出；批评估对无正样本和无命中查询显式返回约定状态码，避免除零崩溃。
 - **谱系账本与原子 JSON 快照**：每次世代发布、检索重排与勘误回滚均写入 SQLite 谱系表并同步通过临时文件 `fsync + os.replace` 落盘原子快照，支持 SHA-256 完整性核验。
+- **来件核准与盒粒度实物放行**：编目来件以核准单（`form_id` 幂等键）提交，与已核准归属重合的原盒整盒扣留、无重合孔段按原始编录盒界放行；同一核准单超时重试幂等回放首次裁决，实物不可定位孔段永不进入可取样范围。
 
 ## 目录结构
 
@@ -25,6 +26,8 @@ sample_data/
   zk204_delta_batch.tsv            # 增量钻孔编目批次 B-2026-02
   zk_dirty_errata_samples.tsv      # 含全角/千分位/厘米单位及脏行隔离样例
   errata_revert_notice.json        # 勘误撤回通知单样例
+  approval_form_zk204_a.json       # 来件核准单样例 A（首批核准 0-215m）
+  approval_form_zk204_b.json       # 来件核准单样例 B（局部重合 + 实物未定位盒段）
 src/core_sample_index/
   borehole_record_clean/           # M1 编目记录清洗与字符 Offset 对齐
   lithology_manifest/              # M2 SQLite WAL 清单库与乐观锁控制
@@ -33,6 +36,7 @@ src/core_sample_index/
   depth_interval_search/           # M5 半开孔深区间检索与批不变打分
   mineral_rerank_eval/             # M6 数值稳定重排与多指标安全评估
   archive_lineage_log/             # M7 谱系账本与原子 JSON 快照
+  submission_approval/             # M8 来件核准、盒粒度放行与可取样范围检索
   core_repository.py               # SQLite WAL 连接管理与原子 JSON 落盘
   catalog_orchestrator.py          # 全链路业务编排层
   http_service.py                  # 纯标准库 ThreadingHTTPServer 诊断 API
@@ -40,7 +44,7 @@ src/core_sample_index/
 docs/
   DEPTH.md                         # 功能模块矩阵与深度陷阱登记表
   SPEC.md                          # 数据契约、状态机与接口规范
-tests/                             # 覆盖 7 个子包与端到端的 50 条单元测试
+tests/                             # 覆盖 8 个子包与端到端的 65 条单元测试
 ```
 
 ## 快速运行
@@ -72,6 +76,16 @@ PYTHONPATH=src python3 -m core_sample_index search --query "黄铜矿 斑铜矿 
 
 # 执行勘误撤回并回滚至基线安全世代
 PYTHONPATH=src python3 -m core_sample_index revert --notice sample_data/errata_revert_notice.json
+
+# 提交来件核准单：重合原盒整盒扣留、无重合孔段按盒界放行（同一核准单重复提交幂等回放）
+PYTHONPATH=src python3 -m core_sample_index approve --form sample_data/approval_form_zk204_a.json
+PYTHONPATH=src python3 -m core_sample_index approve --form sample_data/approval_form_zk204_b.json
+
+# 查询钻孔孔深窗内可取样范围（扣留或实物未定位孔段不会返回）
+PYTHONPATH=src python3 -m core_sample_index samplable --borehole ZK-204 --top 0 --bottom 600
+
+# 孔深检索时附带可取样范围报告
+PYTHONPATH=src python3 -m core_sample_index search --query "黄铜矿" --borehole ZK-204 --top 0 --bottom 600 --include-samplable
 
 # 核验谱系账本与磁盘快照完整性
 PYTHONPATH=src python3 -m core_sample_index lineage --limit 10

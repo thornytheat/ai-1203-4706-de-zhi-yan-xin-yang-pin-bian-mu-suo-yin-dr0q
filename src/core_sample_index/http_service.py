@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlparse
 from core_sample_index.catalog_orchestrator import CoreCatalogOrchestrator
 from core_sample_index.depth_interval_search import DepthIntervalQuery
 from core_sample_index.errata_revert_ctl import ErrataRevertCommand
+from core_sample_index.submission_approval import parse_approval_form
 
 ROUTE_CATALOG: list[dict[str, str]] = [
     {"method": "GET", "path": "/healthz", "summary": "服务健康探针与当前生效世代摘要"},
@@ -20,6 +21,10 @@ ROUTE_CATALOG: list[dict[str, str]] = [
     {"method": "POST", "path": "/api/ingest", "summary": "清洗岩芯批次记录、乐观锁落库并发布新世代"},
     {"method": "POST", "path": "/api/search", "summary": "执行半开孔深区间与岩性检索重排并记谱系"},
     {"method": "POST", "path": "/api/revert", "summary": "执行勘误撤回与世代原子回滚并签发新世代"},
+    {"method": "POST", "path": "/api/approvals", "summary": "提交来件核准单，按原盒粒度裁决放行/扣留（幂等）"},
+    {"method": "GET", "path": "/api/approvals", "summary": "按 form_id 查询已持久化的核准裁决"},
+    {"method": "POST", "path": "/api/samplable", "summary": "查询钻孔孔深窗内可取样与扣留范围"},
+    {"method": "GET", "path": "/api/samplable", "summary": "查询钻孔孔深窗内可取样与扣留范围"},
 ]
 
 
@@ -107,6 +112,25 @@ class CoreIndexRequestHandler(BaseHTTPRequestHandler):
                 ledger = orch.lineage.build_lineage_ledger().as_dict()
                 self._send_json(HTTPStatus.OK, {"ledger": ledger, "events": events})
                 return
+            if route == "/api/approvals":
+                form_id = params.get("form_id", [""])[0].strip()
+                if not form_id:
+                    raise ValueError("FORM_ID_REQUIRED")
+                decision = orch.fetch_approval_decision(form_id)
+                if decision is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": f"ADJUDICATION_NOT_FOUND:{form_id}"})
+                    return
+                self._send_json(HTTPStatus.OK, {"decision": decision})
+                return
+            if route == "/api/samplable":
+                borehole_id = params.get("borehole_id", [""])[0]
+                top_raw = params.get("top_m", [None])[0]
+                bottom_raw = params.get("bottom_m", [None])[0]
+                if top_raw is None or bottom_raw is None:
+                    raise ValueError("SAMPLABLE_REQUIRES_TOP_AND_BOTTOM")
+                report = orch.samplable_report(borehole_id, float(top_raw), float(bottom_raw))
+                self._send_json(HTTPStatus.OK, report)
+                return
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"ROUTE_NOT_FOUND:{route}"})
         except Exception as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
@@ -149,8 +173,26 @@ class CoreIndexRequestHandler(BaseHTTPRequestHandler):
                         query,
                         epoch_id=epoch_id,
                         profile_override=profile_override if isinstance(profile_override, dict) else None,
+                        include_samplable=bool(body.get("include_samplable")),
                     )
                 self._send_json(HTTPStatus.OK, result)
+                return
+
+            if route == "/api/approvals":
+                form = parse_approval_form(body)
+                result = orch.submit_approval_form(form)
+                self._send_json(HTTPStatus.OK, result)
+                return
+
+            if route == "/api/samplable":
+                if body.get("top_m") is None or body.get("bottom_m") is None:
+                    raise ValueError("SAMPLABLE_REQUIRES_TOP_AND_BOTTOM")
+                report = orch.samplable_report(
+                    str(body.get("borehole_id") or ""),
+                    float(body["top_m"]),
+                    float(body["bottom_m"]),
+                )
+                self._send_json(HTTPStatus.OK, report)
                 return
 
             if route == "/api/revert":

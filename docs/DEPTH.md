@@ -15,6 +15,7 @@
 | M5 | 孔深区间检索 (`depth_interval_search`) | 半开孔深区间 `[top_m, bottom_m)` 交集与覆盖守恒、掩码隔离批不变 BM25 召回、空命中与空世代安全返回 | `src/core_sample_index/depth_interval_search/__init__.py`, `src/core_sample_index/depth_interval_search/contracts.py`, `src/core_sample_index/depth_interval_search/service.py` | `tests/test_depth_interval_search.py` |
 | M6 | 矿物重排与评估 (`mineral_rerank_eval`) | 极值平移 LogSumExp/Softmax 数值稳定重排、掩码隔离批不变归一化、空正样本与无命中多指标安全评估 | `src/core_sample_index/mineral_rerank_eval/__init__.py`, `src/core_sample_index/mineral_rerank_eval/contracts.py`, `src/core_sample_index/mineral_rerank_eval/service.py` | `tests/test_mineral_rerank_eval.py` |
 | M7 | 谱系审计快照 (`archive_lineage_log`) | 绑定生效世代与配置摘要的谱系账本落库、`fsync + os.replace` 原子 JSON 快照写入与 SHA-256 篡改校验 | `src/core_sample_index/archive_lineage_log/__init__.py`, `src/core_sample_index/archive_lineage_log/contracts.py`, `src/core_sample_index/archive_lineage_log/service.py` | `tests/test_archive_lineage_log.py` |
+| M8 | 来件核准与实物放行 (`submission_approval`) | 核准单幂等裁决、原盒粒度放行/扣留、已核准归属只增不改、实物不可定位孔段不进入可取样范围 | `src/core_sample_index/submission_approval/__init__.py`, `src/core_sample_index/submission_approval/contracts.py`, `src/core_sample_index/submission_approval/service.py` | `tests/test_submission_approval.py` |
 
 ## 模块依赖 DAG
 
@@ -24,7 +25,8 @@
 - `M4 errata_revert_ctl` → `M2`, `M3`
 - `M5 depth_interval_search` → `M1`, `M3`
 - `M6 mineral_rerank_eval` → `M5`
-- `M7 archive_lineage_log` → `M4`, `M6`
+- `M7 archive_lineage_log` → `M4`, `M6`, `M8`
+- `M8 submission_approval` → `M5`
 
 ## 深度陷阱登记
 
@@ -38,3 +40,6 @@
 | TRAP-45 | 地质编录含全角字母、化学式下标、组合附加符与 Emoji 时，NFKC 规范化后词元切片回原文偏移错位 | 词元切分逐字符追踪原始字符串索引，保留 `surface_form == raw_text[offset_begin:offset_end]` 精确跨度映射 | `src/core_sample_index/borehole_record_clean/service.py:118` | `tests/test_borehole_record_clean.py::TestBoreholeRecordClean::test_trap45_mixed_cjk_emoji_combining_offset_alignment` |
 | TRAP-53 | 长短查询或变长候选动态 Padding 拼批时，补零位泄漏或跨查询统计导致 `batch=8` 与 `batch=1` 输出漂移 | 检索与重排批推理均显式构造 `valid_mask` 并严格锁定单条样本统计量，杜绝跨样本污染，单批误差 `<1e-6` | `src/core_sample_index/depth_interval_search/service.py:322` | `tests/test_depth_interval_search.py::TestDepthIntervalSearch::test_trap53_batch_invariance_single_vs_mixed_length_batch_eight`, `tests/test_mineral_rerank_eval.py::TestMineralRerankEval::test_trap53_rerank_batch_invariance_matches_single_queries` |
 | TRAP-54 | 修改切词开关、权重配置或发生勘误回滚后静默复用旧倒排缓存，或阶段构建依赖图引入环导致死循环 | 构建前执行三色 DFS 环检测 `check_pipeline_acyclic`，缓存键绑定 `epoch_id + config_digest`，配置变动与回滚均主动淘汰旧缓存 | `src/core_sample_index/incremental_postings/service.py:26` | `tests/test_incremental_postings.py::TestIncrementalPostings::test_trap54_config_digest_change_invalidates_stale_cache`, `tests/test_incremental_postings.py::TestIncrementalPostings::test_trap54_dag_cycle_detection_rejects_cyclic_graph` |
+| TRAP-61 | 两份来件仅局部孔深重合时整件扣留会耽误可取孔段，但仅凭深度算术裁掉重叠又会劈开实物原盒，剩余岩芯无法单独取出 | 裁决以原始编录的原盒为最小放行单位：盒区间与已核准归属有任一米数重合即整盒扣留，无重合盒段按盒界合并放行，放行范围严格盒粒度 | `src/core_sample_index/submission_approval/service.py:246` | `tests/test_submission_approval.py::TestSubmissionApproval::test_partial_overlap_releases_only_box_granular_clear_ranges`, `tests/test_submission_approval.py::TestSubmissionApproval::test_adjacent_release_ranges_merge_and_conserve_meters` |
+| TRAP-62 | 同一钻孔两份编录同时提交，待核记录静默覆盖已核准的岩芯归属，或实物未定位孔段被当作可取样范围返回 | 待核记录只写入独立核准台账不回写清单；已核准归属只增不改，重合盒一律扣留并登记冲突方；无盒号记录判 `BOX_UNLOCATABLE`，可取样范围仅由已放行且盒号非空的记录合并生成 | `src/core_sample_index/submission_approval/service.py:265` | `tests/test_submission_approval.py::TestSubmissionApproval::test_pending_records_never_rewrite_approved_attribution`, `tests/test_submission_approval.py::TestSubmissionApproval::test_unlocatable_interval_never_returned_as_samplable` |
+| TRAP-63 | 核准单提交超时后客户端重试，重复裁决导致核准记录翻倍、归属漂移 | `form_id` 为核准单主键，首次裁决连同载荷 SHA-256 持久化；重试在写事务内命中即幂等回放首次裁决，不新增核准记录，载荷被篡改时置 `payload_mismatch` 告警 | `src/core_sample_index/submission_approval/service.py:186` | `tests/test_submission_approval.py::TestSubmissionApproval::test_idempotent_retry_returns_first_decision_without_new_records`, `tests/test_submission_approval.py::TestSubmissionApproval::test_retry_with_tampered_payload_flags_mismatch_but_keeps_first_decision` |

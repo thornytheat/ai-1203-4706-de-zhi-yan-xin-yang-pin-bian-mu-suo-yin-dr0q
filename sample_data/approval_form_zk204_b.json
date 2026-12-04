@@ -1,0 +1,42 @@
+{
+  "form_id": "APF-ZK204-2026-012",
+  "borehole_id": "ZK-204",
+  "submitted_by": "geologist_lin",
+  "note": "ZK-204 深部编录来件（与首批在 200-215m 重合，468.5-590m 原盒未定位）",
+  "records": [
+    {
+      "sample_id": "CORE-ZK204-B01",
+      "top_m": 200.0,
+      "bottom_m": 270.0,
+      "box_id": "ZK204-BX-009",
+      "box_top_m": 200.0,
+      "box_bottom_m": 340.0,
+      "lithology": "深灰色碳质板岩"
+    },
+    {
+      "sample_id": "CORE-ZK204-B02",
+      "top_m": 270.0,
+      "bottom_m": 340.0,
+      "box_id": "ZK204-BX-009",
+      "box_top_m": 200.0,
+      "box_bottom_m": 340.0,
+      "lithology": "矽卡岩化大理岩"
+    },
+    {
+      "sample_id": "CORE-ZK204-B03",
+      "top_m": 340.0,
+      "bottom_m": 468.5,
+      "box_id": "ZK204-BX-010",
+      "box_top_m": 340.0,
+      "box_bottom_m": 468.5,
+      "lithology": "矽卡岩化大理岩"
+    },
+    {
+      "sample_id": "CORE-ZK204-B04",
+      "top_m": 468.5,
+      "bottom_m": 590.0,
+      "box_id": "",
+      "lithology": "角砾状含铜石英脉"
+    }
+  ]
+}
